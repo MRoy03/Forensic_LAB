@@ -1,17 +1,22 @@
-# Standalone audio + Organika service -- see DEPLOYMENT.md's "split
-# services" option. Originally audio-only; Organika/sdxl-detector (the
-# other large model, ~91.6MB quantized) was added here too once both were
-# confirmed to fit comfortably together (measured: ~540MB combined on the
-# Oracle Always Free VM this actually runs on, well under its ~952MB RAM).
-# Isolating both out of the "core" deployment keeps that one's RAM budget
-# to the primary model + detectra-v1 + RAG, uncontested.
+# Standalone audio-only service -- see DEPLOYMENT.md's "split services"
+# option. Organika/sdxl-detector briefly also ran here (confirmed to fit
+# on paper: ~540MB combined on this ~952MB VM) but real production use hit
+# FIVE separate kernel OOM kills even after disabling onnxruntime's memory
+# arena -- the "available" 952MB was never actually available, since
+# Oracle's own system processes (dockerd, containerd, 5 separate
+# oracle-cloud-agent plugins, etc.) permanently consume ~250-300MB that an
+# on-paper calculation against the VM's advertised total RAM missed
+# entirely. Moved Organika back to the "core" deployment (Render) instead,
+# which has zero observed crashes with it despite a tighter-looking
+# measured margin on paper -- going with what's proven in production, not
+# what the numbers predicted.
 #
 # No Streamlit here -- that stays in the "core" deployment (built from the
-# root Dockerfile with ENABLE_AUDIO=false / ENABLE_ORGANIKA=false set as
-# env vars there). This image just runs uvicorn directly with
-# ENABLE_CORE=false / ENABLE_AUDIO=true / ENABLE_ORGANIKA=true, so
-# app/main.py registers /health, /predict/audio, and /predict/organika --
-# not /predict/image, /predict/video, /playground, or /feedback.
+# root Dockerfile with ENABLE_AUDIO=false set as an env var there). This
+# image just runs uvicorn directly with ENABLE_CORE=false / ENABLE_AUDIO=
+# true / ENABLE_ORGANIKA=false, so app/main.py only registers /health and
+# /predict/audio -- not /predict/image, /predict/video, /predict/organika,
+# /playground, or /feedback.
 #
 # Reuses the full requirements.txt rather than a trimmed one: the routers
 # in app/routes.py are all imported at module level regardless of which
@@ -36,7 +41,7 @@ COPY . .
 
 ENV ENABLE_CORE=false
 ENV ENABLE_AUDIO=true
-ENV ENABLE_ORGANIKA=true
+ENV ENABLE_ORGANIKA=false
 ENV PYTHONUNBUFFERED=1
 
 EXPOSE 7860

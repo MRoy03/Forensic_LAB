@@ -442,6 +442,13 @@ def page_image_detection() -> None:
         return
 
     st.image(uploaded, caption="Uploaded image", width=300)
+    # Opt-in, not automatic -- this can mean an extra network call to a
+    # separate deployment (see ORGANIKA_API_BASE_URL below), which adds
+    # latency/load that shouldn't happen on every single analysis without
+    # the user asking for it.
+    also_check_organika = st.checkbox(
+        "Also check with Organika/sdxl-detector (second opinion, may take longer)"
+    )
     if st.button("Analyze image", type="primary"):
         with loading_animation("ANALYZING IMAGE..."):
             response = requests.post(
@@ -454,23 +461,25 @@ def page_image_detection() -> None:
             return
         body = response.json()
 
-        # Organika may be served separately (e.g. alongside audio on the
-        # Oracle VM) rather than bundled into /predict/image's own response
-        # -- same split pattern as audio, fetched directly if it's not
-        # already present. Best-effort: a failed/missing fetch just means
-        # one fewer second opinion shown, not a broken page.
+        # Organika may be served separately rather than bundled into
+        # /predict/image's own response -- same split pattern as audio,
+        # fetched directly only if the user opted in AND it's not already
+        # present (e.g. the backend bundles it itself). Best-effort: a
+        # failed/missing fetch just means one fewer second opinion shown,
+        # not a broken page.
         existing_models = {o["model_name"] for o in body.get("second_opinions", [])}
-        if "Organika/sdxl-detector" not in existing_models:
-            try:
-                organika_resp = requests.post(
-                    f"{ORGANIKA_API_BASE_URL}/predict/organika",
-                    files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
-                    timeout=60,
-                )
-                if organika_resp.status_code == 200:
-                    body.setdefault("second_opinions", []).append(organika_resp.json())
-            except requests.RequestException:
-                pass
+        if also_check_organika and "Organika/sdxl-detector" not in existing_models:
+            with loading_animation("CHECKING WITH ORGANIKA..."):
+                try:
+                    organika_resp = requests.post(
+                        f"{ORGANIKA_API_BASE_URL}/predict/organika",
+                        files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
+                        timeout=60,
+                    )
+                    if organika_resp.status_code == 200:
+                        body.setdefault("second_opinions", []).append(organika_resp.json())
+                except requests.RequestException:
+                    pass
 
         render_predict_result(body)
 
