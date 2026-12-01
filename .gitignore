@@ -41,3 +41,20 @@ Thumbs.db
 *.pem
 *.key
 *.pub
+
+# Stray local checkpoints/scratch dirs from notebook runs -- never part of
+# the committed project structure (the real model artifacts live under
+# models/, already covered above). Left un-ignored these would otherwise
+# risk getting swept into a future `git add -A`:
+# - /image_model.pth, /video_model.pth: stale root-level duplicates of old
+#   checkpoints, superseded by models/image_model.onnx.
+# - /training/: holds only a stray duplicate video_model.pth.
+# - /Latest_stage 3b run/: output of an invalidated Stage 3b run (GenBuster
+#   rows were duplicated under two slugs, inflating balanced_acc to a
+#   bogus 99.93%) -- kept locally for comparison, not for deployment.
+# - /dfdc_frames_resized/: local scratch frame dump from Stage 2 prep.
+/image_model.pth
+/video_model.pth
+/training/
+/Latest_stage 3b run/
+/dfdc_frames_resized/
