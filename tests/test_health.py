@@ -16,6 +16,7 @@ def test_health_reports_lazy_models_only_after_use(client, sample_image_bytes, s
     client.post(
         "/predict/image",
         files={"file": ("sample.jpg", sample_image_bytes, "image/jpeg")},
+        data={"include_organika": "true"},  # Organika is opt-in now, not automatic
     )
     client.post(
         "/predict/audio",

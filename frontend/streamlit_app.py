@@ -44,11 +44,6 @@ API_BASE_URL = os.environ.get("API_BASE_URL", settings.api.base_url)
 # -- defaults to API_BASE_URL so a single combined deployment (or local dev)
 # needs no extra configuration.
 AUDIO_API_BASE_URL = os.environ.get("AUDIO_API_BASE_URL", API_BASE_URL)
-# Same reasoning, for Organika/sdxl-detector specifically -- served from its
-# own standalone /predict/organika endpoint (e.g. alongside audio on the
-# Oracle VM) rather than bundled into /predict/image, so the main backend's
-# memory budget doesn't have to include it.
-ORGANIKA_API_BASE_URL = os.environ.get("ORGANIKA_API_BASE_URL", API_BASE_URL)
 
 MANIPULATION_TYPES = ["copy_move", "splicing", "inpainting", "compression", "blur", "beautify", "upscale"]
 CLASSIFIER_MANIPULATION_TYPES = settings.labels.manipulation_types + [
@@ -442,10 +437,12 @@ def page_image_detection() -> None:
         return
 
     st.image(uploaded, caption="Uploaded image", width=300)
-    # Opt-in, not automatic -- this can mean an extra network call to a
-    # separate deployment (see ORGANIKA_API_BASE_URL below), which adds
-    # latency/load that shouldn't happen on every single analysis without
-    # the user asking for it.
+    # Opt-in, not automatic -- Organika is the heavier of the two
+    # second-opinion models, so it only runs when asked for rather than on
+    # every single analysis. Passed straight through to /predict/image's
+    # own include_organika form field; the backend decides whether it's
+    # actually available (ORGANIKA_ENABLED) and runs it there, so this is
+    # one request either way, not a second network call.
     also_check_organika = st.checkbox(
         "Also check with Organika/sdxl-detector (second opinion, may take longer)"
     )
@@ -454,34 +451,13 @@ def page_image_detection() -> None:
             response = requests.post(
                 f"{API_BASE_URL}/predict/image",
                 files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
+                data={"include_organika": also_check_organika},
                 timeout=60,
             )
         if response.status_code != 200:
             st.error(f"Request failed: {response.status_code} {response.text}")
             return
-        body = response.json()
-
-        # Organika may be served separately rather than bundled into
-        # /predict/image's own response -- same split pattern as audio,
-        # fetched directly only if the user opted in AND it's not already
-        # present (e.g. the backend bundles it itself). Best-effort: a
-        # failed/missing fetch just means one fewer second opinion shown,
-        # not a broken page.
-        existing_models = {o["model_name"] for o in body.get("second_opinions", [])}
-        if also_check_organika and "Organika/sdxl-detector" not in existing_models:
-            with loading_animation("CHECKING WITH ORGANIKA..."):
-                try:
-                    organika_resp = requests.post(
-                        f"{ORGANIKA_API_BASE_URL}/predict/organika",
-                        files={"file": (uploaded.name, uploaded.getvalue(), uploaded.type)},
-                        timeout=60,
-                    )
-                    if organika_resp.status_code == 200:
-                        body.setdefault("second_opinions", []).append(organika_resp.json())
-                except requests.RequestException:
-                    pass
-
-        render_predict_result(body)
+        render_predict_result(response.json())
 
 
 def page_video_detection() -> None:

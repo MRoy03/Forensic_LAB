@@ -60,17 +60,17 @@ def check(name: str, condition: bool) -> None:
 def main() -> None:
     health = requests.get(f"{BASE_URL}/health", timeout=10)
     check("GET /health returns 200", health.status_code == 200)
-    health_body = health.json()
-    check("health reports model_loaded=True", health_body.get("model_loaded") is True)
-    check("health reports ensemble_model_loaded=True", health_body.get("ensemble_model_loaded") is True)
-    check("health reports organika_model_loaded=True", health_body.get("organika_model_loaded") is True)
-    check("health reports audio_model_loaded=True", health_body.get("audio_model_loaded") is True)
-    check("health reports rag_model_loaded=True", health_body.get("rag_model_loaded") is True)
+    check("health reports model_loaded=True", health.json().get("model_loaded") is True)
+    # ensemble/organika/audio/rag are lazy -- checked further below, only
+    # after the requests that actually load them (see tests/test_health.py's
+    # test_health_reports_lazy_models_only_after_use for why the ordering
+    # matters: /health must never force a load just by being polled).
 
     image_bytes = _sample_image_bytes()
     image_resp = requests.post(
         f"{BASE_URL}/predict/image",
         files={"file": ("sample.jpg", image_bytes, "image/jpeg")},
+        data={"include_organika": "true"},
         timeout=60,
     )
     check("POST /predict/image returns 200", image_resp.status_code == 200)
@@ -85,6 +85,11 @@ def main() -> None:
     )
     check("POST /predict/audio returns 200", audio_resp.status_code == 200)
     check("predict/audio has label", audio_resp.json().get("label") in {"real", "fake"})
+
+    health_after = requests.get(f"{BASE_URL}/health", timeout=10).json()
+    check("health reports ensemble_model_loaded=True", health_after.get("ensemble_model_loaded") is True)
+    check("health reports organika_model_loaded=True", health_after.get("organika_model_loaded") is True)
+    check("health reports audio_model_loaded=True", health_after.get("audio_model_loaded") is True)
 
     import tempfile
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:

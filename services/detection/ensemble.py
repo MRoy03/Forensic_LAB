@@ -236,18 +236,23 @@ def predict_organika(image_bgr: np.ndarray) -> SecondOpinion:
     )
 
 
-def predict_second_opinions(image_bgr: np.ndarray) -> list[SecondOpinion]:
+def predict_second_opinions(image_bgr: np.ndarray, include_organika: bool = False) -> list[SecondOpinion]:
     """Runs every available, enabled second-opinion model, skipping any
     that aren't rather than failing the whole prediction -- each one is an
     independent, optional signal, not a required part of the pipeline.
-    Organika is checked against ORGANIKA_ENABLED too, not just whether its
-    model file happens to be present -- lets a deployment (e.g. Render)
-    deliberately not run it locally even if the file is there, because it's
-    served from a separate standalone deployment instead (e.g. the Oracle
-    VM's /predict/organika, called directly by the frontend)."""
+    detectra-v1 is small/fast enough to always run. Organika is heavier and
+    explicitly opt-in per request (include_organika, plumbed from the
+    frontend's "Also check with Organika" checkbox through
+    /predict/image's own include_organika form field) -- it used to run
+    unconditionally whenever ORGANIKA_ENABLED was true, which is exactly
+    why the checkbox appeared to do nothing and Organika's result seemed to
+    show up "automatically" with no way to opt out of the extra latency.
+    ORGANIKA_ENABLED is still checked first -- a deployment (e.g. the
+    Oracle VM, via Dockerfile.audio) can disable it outright regardless of
+    what any single request asks for."""
     opinions = []
     candidates = [(is_ensemble_available, predict_detectra)]
-    if ORGANIKA_ENABLED:
+    if ORGANIKA_ENABLED and include_organika:
         candidates.append((is_organika_available, predict_organika))
     for is_available, predict in candidates:
         if not is_available():

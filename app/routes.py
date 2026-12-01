@@ -102,10 +102,12 @@ def health() -> HealthResponse:
 
 
 @router.post("/predict/image", response_model=PredictImageResponse)
-async def predict_image_route(file: UploadFile = File(...)) -> PredictImageResponse:
+async def predict_image_route(
+    file: UploadFile = File(...), include_organika: bool = Form(False)
+) -> PredictImageResponse:
     data = await file.read()
     try:
-        return predict_image(data)
+        return predict_image(data, include_organika=include_organika)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -143,11 +145,13 @@ async def predict_audio_route(file: UploadFile = File(...)) -> PredictAudioRespo
 
 @organika_router.post("/predict/organika", response_model=SecondOpinion)
 async def predict_organika_route(file: UploadFile = File(...)) -> SecondOpinion:
-    """Standalone Organika/sdxl-detector endpoint, for deployments that
-    serve it on its own rather than bundled into /predict/image (e.g. the
-    Oracle VM) -- the frontend calls this directly alongside /predict/image
-    and merges both into one set of second opinions, same pattern as the
-    separate audio deployment."""
+    """Standalone Organika/sdxl-detector endpoint, independent of
+    /predict/image's own include_organika flag (the frontend's normal
+    path -- see predict_image_route above). Kept for direct API callers
+    who want Organika's opinion on its own, and for a future deployment
+    that splits it onto its own service again; not currently called by
+    the frontend, which sends include_organika=true on /predict/image
+    instead so there's only one request per analysis."""
     data = await file.read()
     try:
         image_bgr = decode_image_bytes(data)

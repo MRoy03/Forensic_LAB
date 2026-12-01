@@ -20,7 +20,7 @@ from services.preprocessing.pipeline import decode_image_bytes, preprocess_image
 logger = logging.getLogger(__name__)
 
 
-def _second_opinions_for(original) -> list[SecondOpinion]:
+def _second_opinions_for(original, include_organika: bool = False) -> list[SecondOpinion]:
     return [
         SecondOpinion(
             label=opinion.label,
@@ -28,11 +28,11 @@ def _second_opinions_for(original) -> list[SecondOpinion]:
             model_name=opinion.model_name,
             explanation=opinion.explanation,
         )
-        for opinion in predict_second_opinions(original)
+        for opinion in predict_second_opinions(original, include_organika=include_organika)
     ]
 
 
-def predict_image(image_bytes: bytes) -> PredictImageResponse:
+def predict_image(image_bytes: bytes, include_organika: bool = False) -> PredictImageResponse:
     settings = get_settings()
     session = get_session()
 
@@ -71,5 +71,5 @@ def predict_image(image_bytes: bytes) -> PredictImageResponse:
         mask=mask_b64,
         gradcam=gradcam_b64,
         explanation=explain(result.manipulation_type, modality="image"),
-        second_opinions=_second_opinions_for(original),
+        second_opinions=_second_opinions_for(original, include_organika=include_organika),
     )
