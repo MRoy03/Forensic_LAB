@@ -19,10 +19,13 @@ Phase 1 added three more models (image ensemble, audio deepfake detector, RAG em
 |---|---|
 | Custom image/video model | 15.0 MB |
 | Ensemble second opinion (detectra-v1, fp16) | 41.7 MB |
+| Ensemble second opinion (Organika/sdxl-detector, **int8-quantized** -- see `scripts/quantize_organika.py`) | 91.6 MB (was 337.6 MB fp32) |
 | RAG embedder (MiniLM) | 86.2 MB |
 | Audio deepfake detector (wav2vec2, **int8-quantized** -- see `scripts/quantize_audio_model.py`) | 116.4 MB (was 361.0 MB fp32) |
 
-With all four loaded in one process, the backend alone measured **~466MB working set / ~622MB private bytes** -- before Streamlit (which runs in the *same container* in the combined `Dockerfile`/`start.sh`) adds its own ~100-150MB on top. Render's free tier hard-caps at **512MB RAM**. Quantizing the audio model (by far the largest piece) cut its size 3x and reduced committed memory substantially, but barely moved the *resident* working-set number that most affects an OOM kill -- so **the single combined container is not reliably safe on Render's free tier**, even quantized. This isn't a theoretical concern; it's a real measurement on this project's actual model files.
+With all five loaded in one process, the backend alone measured **~466MB working set / ~622MB private bytes** (this predates adding Organika; expect somewhat higher now) -- before Streamlit (which runs in the *same container* in the combined `Dockerfile`/`start.sh`) adds its own ~100-150MB on top. Render's free tier hard-caps at **512MB RAM**. Quantizing a model cuts its on-disk size and committed memory substantially, but barely moves the *resident* working-set number that most affects an OOM kill (confirmed independently for both the audio model and Organika) -- so **the single combined container is not reliably safe on Render's free tier**, even quantized. This isn't a theoretical concern; it's a real measurement on this project's actual model files.
+
+**A real lesson learned the hard way, worth repeating here**: don't trust an on-paper "it fits" calculation against a free VM/container's *advertised* total RAM. Organika briefly ran co-located with the audio model on the Oracle VM below (Option A) because ~540MB combined looked safe against the VM's advertised ~952MB -- but real production use hit five separate kernel OOM kills, because Oracle's own always-on system processes (dockerd, containerd, several `oracle-cloud-agent` plugins, etc.) permanently consume ~250-300MB that the paper calculation never accounted for. Organika now lives in the **core** deployment (Option B) instead, which has had zero observed crashes despite a tighter-looking measured margin -- go by what's proven in production, not by subtracting from an advertised total.
 
 Three ways to deal with that, in the order it's worth trying them:
 
@@ -64,7 +67,7 @@ An Always Free Ampere A1 VM gives you a real, persistent VM -- not a request-sco
     ```bash
     scp -i /path/to/your-key.pem -r models/image_model.onnx models/ensemble models/audio models/rag ubuntu@<public_ip>:~/forensicai-lab/models/
     ```
-    (`models/pending/` -- Organika/sdxl-detector's unconverted weights -- doesn't need to go; it's not wired up yet.)
+    (`models/ensemble/` already covers both detectra-v1 and Organika/sdxl-detector's served ONNX files. `models/pending/` -- Organika's original unconverted safetensors, kept only for reference -- doesn't need to go.)
 15. Build and run, reusing the existing combined `Dockerfile` unmodified -- no `ENABLE_AUDIO`/`ENABLE_CORE` split needed here, there's room for everything:
     ```bash
     docker build -t forensicai-lab .
@@ -79,11 +82,13 @@ No sleep, no cold starts, no RAM juggling -- this is the only option here that m
 
 Use this if Oracle sign-up/capacity doesn't work out, or you'd rather stay on a PaaS than manage a VM. Isolates the audio model (the one dominating the memory budget) into its own free service so neither competes with the other for one container's RAM.
 
-I added `app/main.py`/`app/routes.py` support for this already: two env vars, `ENABLE_CORE` and `ENABLE_AUDIO` (both default `true`), control which routers a given process actually registers -- and I verified both split instances independently via live local runs (`/health` correctly reports only its own enabled subsystems, and the disabled routes 404 rather than erroring).
+I added `app/main.py`/`app/routes.py` support for this already: three env vars, `ENABLE_CORE`, `ENABLE_AUDIO`, and `ENABLE_ORGANIKA` (all default `true`), control which routers a given process actually registers -- and I verified the split instances independently via live local runs (`/health` correctly reports only its own enabled subsystems, and the disabled routes 404 rather than erroring).
 
-**Manual steps:**
-1. **Core service** (image + video + ensemble + RAG + Streamlit): same as the old single-service setup -- new Render Web Service, Docker environment, root `Dockerfile`, Free instance type. In its **Environment** settings, add `ENABLE_AUDIO=false`. Force-add `models/image_model.onnx`, `models/ensemble/`, and `models/rag/` (not `models/audio/`) to a deploy branch Render builds from -- same gitignore caveat as before.
-2. **Audio service**: a *second*, separate Render Web Service, same repo, but pointed at `Dockerfile.audio` instead of the root `Dockerfile` (Render's dashboard lets you set a custom Dockerfile path under Settings -> Build). Force-add only `models/audio/` to the deploy branch. No env vars needed -- `Dockerfile.audio` already sets `ENABLE_CORE=false`/`ENABLE_AUDIO=true`.
+**This is the option actually in production right now**, with one variation from how it's described below: the audio service runs on the Oracle VM instead of a second Render service (see the memory-budget note above for why -- Organika was tried there first and moved back to Render after repeated OOM kills). The core service (Render) runs image + video + both ensemble second opinions (detectra-v1 and Organika) + RAG + Streamlit; the Oracle VM runs audio only, via `Dockerfile.audio`, which explicitly sets `ENABLE_ORGANIKA=false` alongside `ENABLE_CORE=false`/`ENABLE_AUDIO=true`.
+
+**Manual steps (for the as-written two-Render-services version):**
+1. **Core service** (image + video + both ensemble second opinions + RAG + Streamlit): same as the old single-service setup -- new Render Web Service, Docker environment, root `Dockerfile`, Free instance type. In its **Environment** settings, add `ENABLE_AUDIO=false`. Force-add `models/image_model.onnx`, `models/ensemble/` (covers both detectra-v1 and Organika), and `models/rag/` (not `models/audio/`) to a deploy branch Render builds from -- same gitignore caveat as before.
+2. **Audio service**: a *second*, separate Render Web Service, same repo, but pointed at `Dockerfile.audio` instead of the root `Dockerfile` (Render's dashboard lets you set a custom Dockerfile path under Settings -> Build). Force-add only `models/audio/` to the deploy branch. No env vars needed -- `Dockerfile.audio` already sets `ENABLE_CORE=false`/`ENABLE_AUDIO=true`/`ENABLE_ORGANIKA=false`.
 3. Note the audio service's URL once deployed (e.g. `https://forensicai-audio.onrender.com`). In the **core** service's environment, add `AUDIO_API_BASE_URL=<that URL>` so the frontend's Audio Detection page calls the right place (it already reads this var, falling back to `API_BASE_URL` when unset -- see `frontend/streamlit_app.py`).
 
 Measured (two separate local processes, same models, same machine): core-only landed at ~343MB working set / ~498MB private, audio-only at ~313MB/~468MB -- both comfortably clear of 512MB **on their own**. The core service still needs Streamlit added on top in the real deployed container though, which this measurement doesn't include, so it's an improvement with a real margin, not an ironclad guarantee the way Option A is.
